@@ -33,6 +33,12 @@ Punctuation remains significant. Ranking sorts by accuracy descending, mean late
 ascending, then name. Costs come from the input, not current provider pricing.
 Examples are synthetic and do not benchmark any real model. This metric suits short
 deterministic answers; it does not measure open-ended response quality.
+
+The report uses strict JSON. Even finite inputs can overflow an aggregate.
+For example, two cases costing `1e308` each exceed the range of a finite float
+when added. The CLI names the run and metric on stderr and exits with code 2
+without printing a partial report.
+
 Exit codes: 0 success, 2 invalid input or I/O error.
 
 ## Layout

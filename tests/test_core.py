@@ -29,6 +29,30 @@ class EvalTests(unittest.TestCase):
             self.assertEqual(result[0]["accuracy"], 1)
             self.assertEqual(result[0]["total_cost_usd"], 0.001)
 
+    def test_total_cost_overflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for costs in [(1e308, 1e308), (10**308, 10**308), (10**308, 10**308, 0.1)]:
+                with self.subTest(costs=costs):
+                    cases = [self.row(id=str(i), cost_usd=value) for i, value in enumerate(costs)]
+                    path = self.write(Path(tmp), "expensive", cases)
+                    with self.assertRaisesRegex(ValueError, "expensive.*total_cost_usd"):
+                        compare([path])
+                    result = subprocess.run([sys.executable, "-m", "eval_scoreboard", path],
+                                            text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertRegex(result.stderr, "expensive.*total_cost_usd")
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_large_representable_mean_and_ordinary_rounding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(Path(tmp), "slow", [
+                self.row(latency_ms=1e308, cost_usd=0.123456789),
+                self.row(id="two", latency_ms=1e308, cost_usd=0),
+            ])
+            self.assertEqual(compare([path])[0]["mean_latency_ms"], 1e308)
+            self.assertEqual(compare([path])[0]["total_cost_usd"], 0.12345679)
+
     def test_mismatched_dataset(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -56,3 +80,9 @@ class EvalTests(unittest.TestCase):
                                 "examples/candidate.json"], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)[0]["name"], "candidate")
+        self.assertEqual(json.loads(result.stdout), [
+            {"name": "candidate", "cases": 2, "matched": 2, "accuracy": 1.0,
+             "mean_latency_ms": 100, "total_cost_usd": 0.002},
+            {"name": "baseline", "cases": 2, "matched": 1, "accuracy": 0.5,
+             "mean_latency_ms": 100, "total_cost_usd": 0.002},
+        ])

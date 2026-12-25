@@ -1,5 +1,6 @@
 """Compare local JSON evaluation files; no model calls or provider SDK required."""
 import argparse
+from collections.abc import Callable
 import json
 import math
 from pathlib import Path
@@ -35,6 +36,16 @@ def load_run(path: Path) -> dict:
                 raise ValueError(f"{field} must be a finite nonnegative number")
     return data
 
+def _aggregate(run: str, metric: str, compute: Callable[[], float]) -> float:
+    try:
+        value = compute()
+        if math.isfinite(value):
+            return value
+    except OverflowError:
+        # A large integer total may overflow when converted to a float.
+        pass
+    raise ValueError(f"run {run!r}: {metric} exceeds the finite numeric range")
+
 def compare(paths: list[Path]) -> list[dict]:
     if not paths:
         raise ValueError("at least one run is required")
@@ -50,10 +61,14 @@ def compare(paths: list[Path]) -> list[dict]:
             raise ValueError("runs must contain identical case IDs and expected answers")
         rows = run["cases"]
         matched = sum(normalize(row["actual"]) == normalize(row["expected"]) for row in rows)
+        latency = _aggregate(run["name"], "mean_latency_ms",
+                             lambda: mean(row["latency_ms"] for row in rows))
+        cost = _aggregate(run["name"], "total_cost_usd",
+                          lambda: sum(row["cost_usd"] for row in rows))
         results.append({"name": run["name"], "cases": len(rows), "matched": matched,
                         "accuracy": round(matched / len(rows), 6),
-                        "mean_latency_ms": round(mean(row["latency_ms"] for row in rows), 3),
-                        "total_cost_usd": round(sum(row["cost_usd"] for row in rows), 8)})
+                        "mean_latency_ms": round(latency, 3),
+                        "total_cost_usd": round(cost, 8)})
     return sorted(results, key=lambda row: (-row["accuracy"], row["mean_latency_ms"], row["name"]))
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         report = compare(args.runs)
+        output = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False)
     except (OSError, UnicodeError, ValueError) as exc:
         parser.exit(2, f"error: {exc}\n")
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    print(output)
     return 0
